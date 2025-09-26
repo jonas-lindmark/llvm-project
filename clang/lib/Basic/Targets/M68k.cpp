@@ -47,16 +47,16 @@ M68kTargetInfo::M68kTargetInfo(const llvm::Triple &Triple,
   // The registers can hold 8, 16, 32 bits
   Layout += "-n8:16:32";
 
-  // 16 bit alignment for both stack and aggregate
+  // 32 bit alignment for both stack and aggregate
   // in order to conform to ABI used by GCC
-  Layout += "-a:0:16-S16";
+  Layout += "-a:0:32-S32";
 
   resetDataLayout(Layout);
 
   SizeType = UnsignedInt;
   PtrDiffType = SignedInt;
   IntPtrType = SignedInt;
-  IntAlign = LongAlign = PointerAlign = 16;
+  IntAlign = LongAlign = PointerAlign = 32;
 }
 
 bool M68kTargetInfo::setCPU(const std::string &Name) {
