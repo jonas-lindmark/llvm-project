@@ -70,7 +70,7 @@ std::string computeDataLayout(const Triple &TT, StringRef CPU,
   // The registers can hold 8, 16, 32 bits
   Ret += "-n8:16:32";
 
-  Ret += "-a:0:16-S16";
+  Ret += "-a:0:32-S32";
 
   return Ret;
 }
