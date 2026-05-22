@@ -173,20 +173,38 @@ unsigned char M68kSubtarget::classifyBlockAddressReference() const {
   case CodeModel::Small:
   case CodeModel::Kernel:
   case CodeModel::Medium: {
+    if (atLeastM68020())
+      return M68kII::MO_PC_RELATIVE_ADDRESS_32;
     return M68kII::MO_PC_RELATIVE_ADDRESS;
   }
   case CodeModel::Large: {
     if (isPositionIndependent()) {
+      if (atLeastM68020())
+        return M68kII::MO_PC_RELATIVE_ADDRESS_32;
       return M68kII::MO_PC_RELATIVE_ADDRESS;
-    } else {
-      return M68kII::MO_ABSOLUTE_ADDRESS;
     }
+    return M68kII::MO_ABSOLUTE_ADDRESS;
   }
   }
 }
 
 unsigned char
-M68kSubtarget::classifyLocalReference(const GlobalValue *GV) const {
+M68kSubtarget::classifyLocalReference(const GlobalValue *GV,
+                                       const char *Sym) const {
+  if ((GV && GV->isThreadLocal()) || isTLSName(Sym)) {
+    TLSModel::Model Model = GV ? TM.getTLSModel(GV) : TLSModel::InitialExec;
+    switch (Model) {
+    case TLSModel::LocalExec:
+      return M68kII::MO_TLSLE;
+    case TLSModel::LocalDynamic:
+      return M68kII::MO_TLSLD;
+    case TLSModel::InitialExec:
+      return M68kII::MO_TLSIE;
+    case TLSModel::GeneralDynamic:
+      return M68kII::MO_TLSGD;
+    }
+  }
+
   switch (TM.getCodeModel()) {
   default:
     llvm_unreachable("Unsupported code model");
@@ -198,20 +216,23 @@ M68kSubtarget::classifyLocalReference(const GlobalValue *GV) const {
     if (isPositionIndependent()) {
       // On M68020 and better we can fit big any data offset into dips field.
       if (atLeastM68020()) {
-        return M68kII::MO_PC_RELATIVE_ADDRESS;
+        return M68kII::MO_PC_RELATIVE_ADDRESS_32;
       }
       // Otherwise we could check the data size and make sure it will fit into
       // 16 bit offset. For now we will be conservative and go with @GOTOFF
       return M68kII::MO_GOTOFF;
     } else {
       if (atLeastM68020()) {
-        return M68kII::MO_PC_RELATIVE_ADDRESS;
+        return M68kII::MO_PC_RELATIVE_ADDRESS_32;
       }
       return M68kII::MO_ABSOLUTE_ADDRESS;
     }
   }
   case CodeModel::Large: {
     if (isPositionIndependent()) {
+      if (atLeastM68020()) {
+        return M68kII::MO_PC_RELATIVE_ADDRESS_32;
+      }
       return M68kII::MO_GOTOFF;
     } else {
       return M68kII::MO_ABSOLUTE_ADDRESS;
@@ -220,9 +241,10 @@ M68kSubtarget::classifyLocalReference(const GlobalValue *GV) const {
   }
 }
 
-unsigned char M68kSubtarget::classifyExternalReference(const Module &M) const {
-  if (TM.shouldAssumeDSOLocal(nullptr))
-    return classifyLocalReference(nullptr);
+unsigned char M68kSubtarget::classifyExternalReference(const Module &M,
+                                                      const char *Sym) const {
+  if (TM.shouldAssumeDSOLocal(nullptr) || isTLSName(Sym))
+    return classifyLocalReference(nullptr, Sym);
 
   if (isPositionIndependent())
     return M68kII::MO_GOTPCREL;
@@ -236,9 +258,24 @@ M68kSubtarget::classifyGlobalReference(const GlobalValue *GV) const {
 }
 
 unsigned char M68kSubtarget::classifyGlobalReference(const GlobalValue *GV,
-                                                     const Module &M) const {
+                                                     const Module &M,
+                                                     const char *Sym) const {
+  if ((GV && GV->isThreadLocal()) || isTLSName(Sym)) {
+    TLSModel::Model Model = GV ? TM.getTLSModel(GV) : TLSModel::InitialExec;
+    switch (Model) {
+    case TLSModel::GeneralDynamic:
+      return M68kII::MO_TLSGD;
+    case TLSModel::LocalDynamic:
+      return M68kII::MO_TLSLD;
+    case TLSModel::InitialExec:
+      return M68kII::MO_TLSIE;
+    case TLSModel::LocalExec:
+      return M68kII::MO_TLSLE;
+    }
+  }
+
   if (TM.shouldAssumeDSOLocal(GV))
-    return classifyLocalReference(GV);
+    return classifyLocalReference(GV, Sym);
 
   switch (TM.getCodeModel()) {
   default:
@@ -254,13 +291,16 @@ unsigned char M68kSubtarget::classifyGlobalReference(const GlobalValue *GV,
       return M68kII::MO_GOTPCREL;
 
     if (atLeastM68020())
-      return M68kII::MO_PC_RELATIVE_ADDRESS;
+      return M68kII::MO_PC_RELATIVE_ADDRESS_32;
 
     return M68kII::MO_ABSOLUTE_ADDRESS;
   }
   case CodeModel::Large: {
     if (isPositionIndependent())
-      return M68kII::MO_GOTOFF;
+      return M68kII::MO_GOTPCREL;
+
+    if (atLeastM68020())
+      return M68kII::MO_PC_RELATIVE_ADDRESS_32;
 
     return M68kII::MO_ABSOLUTE_ADDRESS;
   }
@@ -291,10 +331,30 @@ M68kSubtarget::classifyGlobalFunctionReference(const GlobalValue *GV) const {
 
 unsigned char
 M68kSubtarget::classifyGlobalFunctionReference(const GlobalValue *GV,
-                                               const Module &M) const {
+                                               const Module &M,
+                                               const char *Sym) const {
+  if ((GV && GV->isThreadLocal()) || isTLSName(Sym)) {
+    TLSModel::Model Model = GV ? TM.getTLSModel(GV) : TLSModel::InitialExec;
+    switch (Model) {
+    case TLSModel::InitialExec:
+      return M68kII::MO_TLSIE;
+    case TLSModel::LocalExec:
+      return M68kII::MO_TLSLE;
+    case TLSModel::LocalDynamic:
+      return M68kII::MO_TLSLD;
+    case TLSModel::GeneralDynamic:
+      return M68kII::MO_TLSGD;
+    }
+  }
+
   // local always use pc-rel referencing
-  if (TM.shouldAssumeDSOLocal(GV))
+  if (TM.shouldAssumeDSOLocal(GV)) {
+    if (atLeastM68020() &&
+        (TM.getCodeModel() == CodeModel::Medium ||
+         TM.getCodeModel() == CodeModel::Large))
+      return M68kII::MO_PC_RELATIVE_ADDRESS_32;
     return M68kII::MO_NO_FLAG;
+  }
 
   // If the function is marked as non-lazy, generate an indirect call
   // which loads from the GOT directly. This avoids run-time overhead
@@ -306,4 +366,11 @@ M68kSubtarget::classifyGlobalFunctionReference(const GlobalValue *GV,
 
   // Ensure that we don't emit PLT relocations when in non-pic modes.
   return isPositionIndependent() ? M68kII::MO_PLT : M68kII::MO_ABSOLUTE_ADDRESS;
+}
+
+bool M68kSubtarget::isTLSName(const char *Sym) const {
+  if (!Sym)
+    return false;
+  StringRef Name(Sym);
+  return Name.ends_with("___RUST_STD_INTERNAL_VAL");
 }
